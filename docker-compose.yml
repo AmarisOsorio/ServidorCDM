@@ -1,0 +1,106 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────
+# Servicios del sistema de streaming LiveKit
+# Variables requeridas en .env:
+#   LIVEKIT_API_KEY, LIVEKIT_API_SECRET, MONGO_URI, PORT
+# ─────────────────────────────────────────────────────
+
+services:
+
+  # ── Redis: caché y estado para LiveKit ─────────────
+  redis:
+    image: redis:7-alpine
+    container_name: livekit_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - livekit_net
+
+  # ── MongoDB: base de datos ──────────────────────────
+  mongo:
+    image: mongo:7
+    container_name: livekit_mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - livekit_net
+
+  # ── LiveKit SFU: servidor WebRTC ────────────────────
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: livekit_server
+    restart: unless-stopped
+    # Expone:
+    #   7880 → WebSocket principal
+    #   7881 → RTC sobre TCP
+    #   443  → TURN/TLS (crítico para firewall institucional)
+    #   3478 → TURN/UDP (fallback si UDP está disponible)
+    ports:
+      - "7880:7880"
+      - "7881:7881/tcp"
+      - "443:5349/tcp"
+      - "3478:3478/udp"
+      - "50000-50200:50000-50200/udp"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    command: --config /etc/livekit.yaml --redis-host redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - livekit_net
+
+  # ── Backend Node.js/Express ─────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: livekit_backend
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      - PORT=3001
+      - NODE_ENV=${NODE_ENV:-development}
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
+      - LIVEKIT_HOST=livekit:7880
+      - MONGO_URI=${MONGO_URI}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    volumes:
+      # Hot reload en desarrollo: monta el código fuente
+      - ./backend:/app
+      - /app/node_modules
+    networks:
+      - livekit_net
+
+# ── Volúmenes persistentes ──────────────────────────
+volumes:
+  redis_data:
+  mongo_data:
+
+# ── Red interna Docker ───────────────────────────────
+networks:
+  livekit_net:
+    driver: bridge

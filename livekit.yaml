@@ -1,0 +1,27 @@
+# Configuración LiveKit para ambiente Docker
+# La clave: todo tráfico saliente por TCP 443 para evadir el firewall institucional
+
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50200
+  use_external_ip: false
+
+# Servidor TURN integrado - CRÍTICO para la red institucional
+# Escucha en 443/TCP para pasar el firewall
+turn:
+  enabled: true
+  domain: localhost
+  tls_port: 5349
+  udp_port: 3478
+  external_tls: false
+
+# Credenciales (deben coincidir con .env)
+keys:
+  devkey: devsecret_cambia_esto_en_produccion_min32chars
+
+# Logging
+logging:
+  level: info
+  json: false
